@@ -1,4 +1,3 @@
-
 /*
  * IstkharMusic - Telegram Music Bot (by TEAM-ISTKHAR)
  * Copyright (c) 2025-2026 Ashok Shau
@@ -22,7 +21,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
-const defaultDBName = "anon"
+const defaultDBName = "Anon"
 
 // Database encapsulates the MongoDB connection, database, collections, and caches.
 type Database struct {
@@ -53,6 +52,10 @@ var Instance *Database
 func InitDatabase() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+
+	if config.MongoUri == "" {
+		slog.Warn("[DB] No MONGO DB URL found. Using default database name.", "db", defaultDBName)
+	}
 
 	opts := options.Client().ApplyURI(config.MongoUri).
 		SetMinPoolSize(10).
@@ -96,7 +99,7 @@ func InitDatabase() error {
 		return fmt.Errorf("failed to ping database: %w", err)
 	}
 
-	slog.Info("[DB] The database connection has been successfully established.")
+	slog.Info("[DB] The database connection has been successfully established.", "db", dbName)
 	return nil
 }
 
@@ -106,6 +109,9 @@ func toKey(id int64) string {
 
 // Close gracefully closes the database connection.
 func (db *Database) Close() error {
+	if db == nil || db.client == nil {
+		return nil
+	}
 	ctx, cancel := db.ctx()
 	defer cancel()
 
