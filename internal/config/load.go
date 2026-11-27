@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	defaultDBName         = "anon"
+	defaultDBName         = "Anon"
 	defaultAPIURL         = "https://www.riteshyt.in"
 	defaultService        = "youtube"
 	defaultDownloadsDir   = "downloads"
