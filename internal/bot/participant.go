@@ -8,14 +8,15 @@
 package bot
 
 import (
-	"istkharmusic/internal/cache"
-	"istkharmusic/internal/calls"
-	"istkharmusic/internal/config"
-	"istkharmusic/internal/db"
 	"fmt"
 	"log/slog"
 	"strconv"
 	"strings"
+
+	"istkharmusic/internal/cache"
+	"istkharmusic/internal/calls"
+	"istkharmusic/internal/config"
+	"istkharmusic/internal/db"
 
 	"github.com/AshokShau/gotdbot"
 )
@@ -26,12 +27,7 @@ func handleNewChat(c *gotdbot.Client, update *gotdbot.UpdateNewChat) error {
 		return nil
 	}
 
-	switch chat.Type.(type) {
-	case *gotdbot.ChatTypeSupergroup:
-		if err := db.Instance.AddChat(chat.Id); err != nil {
-			c.Logger.Warnf("Failed to add chat to database: chat_id=%d error=%v", chat.Id, err)
-		}
-	case *gotdbot.ChatTypePrivate:
+	if _, ok := chat.Type.(*gotdbot.ChatTypePrivate); ok {
 		if err := db.Instance.AddUser(chat.Id); err != nil {
 			c.Logger.Warnf("Failed to add user to database: user_id=%d error=%v", chat.Id, err)
 		}
@@ -69,8 +65,6 @@ func handleParticipant(client *gotdbot.Client, update *gotdbot.UpdateChatMember)
 	if chat.Usernames != nil && chat.Usernames.EditableUsername != "" {
 		calls.Calls.UpdateInviteLink(chatID, "https://t.me/"+chat.Usernames.EditableUsername)
 	}
-
-	go storeChatToDB(chatID)
 
 	oldStatus := update.OldChatMember.Status
 	newStatus := update.NewChatMember.Status
@@ -180,6 +174,7 @@ func onJoin(client *gotdbot.Client, chatID, userID, assistantID int64, chat *got
 	client.Logger.Info("User joined chat", "user_id", userID, "chat_id", chatID)
 	if userID == client.Me().Id {
 		client.Logger.Info("Bot joined chat", "chat_id", chatID)
+		go storeChatToDB(chatID)
 		sendJoinLog(client, chatID, chat)
 	}
 
