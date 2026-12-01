@@ -9,6 +9,11 @@
 package bot
 
 import (
+	"fmt"
+	"html"
+	"slices"
+	"strings"
+
 	"istkharmusic/internal/cache"
 	"istkharmusic/internal/calls"
 	"istkharmusic/internal/config"
@@ -16,13 +21,28 @@ import (
 	"istkharmusic/internal/downloader"
 	"istkharmusic/internal/messaging"
 	"istkharmusic/internal/utils"
-	"fmt"
-	"html"
-	"slices"
-	"strings"
 
 	td "github.com/AshokShau/gotdbot"
 )
+
+func requesterMention(c *td.Client, m *td.Message) string {
+	name := strings.TrimSpace(firstName(c, m))
+	if name == "" {
+		name = "User"
+	}
+	if m != nil && m.SenderID() > 0 {
+		return fmt.Sprintf(`<a href="tg://user?id=%d">%s</a>`, m.SenderID(), html.EscapeString(name))
+	}
+	return html.EscapeString(name)
+}
+
+func formatUserDisplay(u string) string {
+	u = strings.TrimSpace(u)
+	if strings.Contains(u, "<a ") && strings.Contains(u, "</a>") {
+		return u
+	}
+	return html.EscapeString(u)
+}
 
 // playHandler handles the /play command.
 func playHandler(c *td.Client, m *td.Message) error {
@@ -179,7 +199,6 @@ func handlePlay(c *td.Client, m *td.Message, isVideo bool, force bool) error {
 
 	return handleTextSearch(c, m, updater, wrapper, chatID, isVideo, force)
 }
-
 // handleMedia handles playing media from a message.
 func handleMedia(c *td.Client, m *td.Message, updater *td.Message, dlMsg *td.Message, chatId int64, isVideo bool, force bool) error {
 	file, fileName := getFile(dlMsg)
@@ -212,7 +231,7 @@ func handleMedia(c *td.Client, m *td.Message, updater *td.Message, dlMsg *td.Mes
 	}
 
 	saveCache := utils.PlayerCache{
-		URL: linkURL, Name: fileName, User: firstName(c, m), TrackID: fileId,
+		URL: linkURL, Name: fileName, User: requesterMention(c, m), TrackID: fileId,
 		Duration: dur, IsVideo: isVideo, Platform: utils.Telegram,
 	}
 	if audio, ok := dlMsg.Content.(*td.MessageAudio); ok && audio.Audio != nil {
@@ -291,7 +310,7 @@ func handleSingleTrack(c *td.Client, m *td.Message, updater *td.Message, song ut
 	}
 
 	saveCache := utils.PlayerCache{
-		URL: song.Url, Name: song.Title, User: firstName(c, m), FilePath: filePath,
+		URL: song.Url, Name: song.Title, User: requesterMention(c, m), FilePath: filePath,
 		Thumbnail: song.Thumbnail, TrackID: song.Id, Duration: song.Duration, Channel: song.Channel, Views: song.Views,
 		IsVideo: isVideo, Platform: song.Platform,
 	}
@@ -345,7 +364,7 @@ func handleMultipleTracks(c *td.Client, m *td.Message, updater *td.Message, trac
 
 		saveCache := &utils.PlayerCache{
 			Name: track.Title, TrackID: track.Id, Duration: track.Duration,
-			Thumbnail: track.Thumbnail, User: firstName(c, m), Platform: track.Platform,
+			Thumbnail: track.Thumbnail, User: requesterMention(c, m), Platform: track.Platform,
 			IsVideo: isVideo, URL: track.Url, Channel: track.Channel, Views: track.Views,
 		}
 		saveCache.Silent = messaging.SilentCommand(m)
@@ -397,10 +416,9 @@ func handleMultipleTracks(c *td.Client, m *td.Message, updater *td.Message, trac
 	}
 
 	sb.WriteString("</blockquote>")
-	escRequester := html.EscapeString(firstName(c, m))
 	queueSummary := fmt.Sprintf(
 		"\n<b>Queue Total:</b> %d\n<b>Duration:</b> %s min\n<b>Requested by:</b> %s",
-		qLenAfter, utils.SecToMin(totalDuration), escRequester,
+		qLenAfter, utils.SecToMin(totalDuration), requesterMention(c, m),
 	)
 
 	sb.WriteString(queueSummary)
@@ -439,10 +457,9 @@ func enqueueTrack(c *td.Client, updater *td.Message, chatId int64, saveCache *ut
 		}
 		escURL := html.EscapeString(saveCache.URL)
 		escName := html.EscapeString(saveCache.Name)
-		escUser := html.EscapeString(saveCache.User)
 		queueInfo := fmt.Sprintf(
 			"<u><b>Added to queue: %d</b></u>\n\n<b>Title:</b> <a href='%s'>%s</a>\n\n<b>Duration:</b> %s min\n<b>Requested by:</b> %s",
-			qLen, escURL, escName, utils.SecToMin(saveCache.Duration), escUser,
+			qLen, escURL, escName, utils.SecToMin(saveCache.Duration), formatUserDisplay(saveCache.User),
 		)
 
 		_, err := messaging.FinishProgress(c, updater, queueInfo, &td.EditMessageTextOpts{
