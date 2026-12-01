@@ -9,9 +9,9 @@
 package db
 
 import (
-	"istkharmusic/internal/utils"
 	"context"
 	"errors"
+	"istkharmusic/internal/utils"
 	"log/slog"
 	"time"
 
@@ -22,7 +22,7 @@ import (
 
 // Chats represents a chat document in the database.
 type Chats struct {
-	ID                int64  `bson:"_id"`
+	ID                int64  `bson:"chat_id"`
 	PlayType          int    `bson:"play_type"`
 	AdminPlay         bool   `bson:"admin_play"`
 	AdminMode         string `bson:"admin_mode"`
@@ -46,7 +46,7 @@ func (db *Database) getChat(chatID int64) (*Chats, error) {
 	defer cancel()
 
 	for range 3 {
-		err = db.chatDB.FindOne(ctx, bson.M{"_id": chatID}).Decode(&chat)
+		err = db.chatDB.FindOne(ctx, bson.M{"chat_id": chatID}).Decode(&chat)
 		if err == nil {
 			break
 		}
@@ -79,7 +79,7 @@ func (db *Database) AddChat(chatID int64) error {
 	ctx, cancel := db.ctx()
 	defer cancel()
 
-	_, err := db.chatDB.UpdateOne(ctx, bson.M{"_id": chatID}, bson.M{"$setOnInsert": bson.M{}}, options.UpdateOne().SetUpsert(true))
+	_, err := db.chatDB.UpdateOne(ctx, bson.M{"chat_id": chatID}, bson.M{"$setOnInsert": bson.M{"chat_id": chatID}}, options.UpdateOne().SetUpsert(true))
 	if err == nil {
 		slog.Info("[DB] A new chat has been added", "id", chatID)
 	}
@@ -98,7 +98,7 @@ func (db *Database) SetPlayType(chatID int64, playType int) error {
 	ctx, cancel := db.ctx()
 	defer cancel()
 
-	_, err := db.chatDB.UpdateOne(ctx, bson.M{"_id": chatID}, bson.M{"$set": bson.M{"play_type": playType}}, options.UpdateOne().SetUpsert(true))
+	_, err := db.chatDB.UpdateOne(ctx, bson.M{"chat_id": chatID}, bson.M{"$set": bson.M{"play_type": playType}}, options.UpdateOne().SetUpsert(true))
 	if err == nil {
 		db.chatCache.Delete(toKey(chatID))
 	}
@@ -117,7 +117,7 @@ func (db *Database) SetPlayMode(chatID int64, adminPlay bool) error {
 	ctx, cancel := db.ctx()
 	defer cancel()
 
-	_, err := db.chatDB.UpdateOne(ctx, bson.M{"_id": chatID}, bson.M{"$set": bson.M{"admin_play": adminPlay}}, options.UpdateOne().SetUpsert(true))
+	_, err := db.chatDB.UpdateOne(ctx, bson.M{"chat_id": chatID}, bson.M{"$set": bson.M{"admin_play": adminPlay}}, options.UpdateOne().SetUpsert(true))
 	if err == nil {
 		db.chatCache.Delete(toKey(chatID))
 	}
@@ -136,7 +136,7 @@ func (db *Database) SetAdminMode(chatID int64, adminMode string) error {
 	ctx, cancel := db.ctx()
 	defer cancel()
 
-	_, err := db.chatDB.UpdateOne(ctx, bson.M{"_id": chatID}, bson.M{"$set": bson.M{"admin_mode": adminMode}}, options.UpdateOne().SetUpsert(true))
+	_, err := db.chatDB.UpdateOne(ctx, bson.M{"chat_id": chatID}, bson.M{"$set": bson.M{"admin_mode": adminMode}}, options.UpdateOne().SetUpsert(true))
 	if err == nil {
 		db.chatCache.Delete(toKey(chatID))
 	}
@@ -155,7 +155,7 @@ func (db *Database) SetCmdDelete(chatID int64, cmdDelete bool) error {
 	ctx, cancel := db.ctx()
 	defer cancel()
 
-	_, err := db.chatDB.UpdateOne(ctx, bson.M{"_id": chatID}, bson.M{"$set": bson.M{"cmd_delete": cmdDelete}}, options.UpdateOne().SetUpsert(true))
+	_, err := db.chatDB.UpdateOne(ctx, bson.M{"chat_id": chatID}, bson.M{"$set": bson.M{"cmd_delete": cmdDelete}}, options.UpdateOne().SetUpsert(true))
 	if err == nil {
 		db.chatCache.Delete(toKey(chatID))
 	}
@@ -166,7 +166,7 @@ func (db *Database) GetAllChats() ([]int64, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	cursor, err := db.chatDB.Find(ctx, bson.M{})
+	cursor, err := db.chatDB.Find(ctx, bson.M{"chat_id": bson.M{"$lt": 0}})
 	if err != nil {
 		return nil, err
 	}
@@ -178,7 +178,10 @@ func (db *Database) GetAllChats() ([]int64, error) {
 	for cursor.Next(ctx) {
 		var doc Chats
 		if err := cursor.Decode(&doc); err != nil {
-			return nil, err
+			continue
+		}
+		if doc.ID == 0 {
+			continue
 		}
 		chats = append(chats, doc.ID)
 		db.chatCache.Set(toKey(doc.ID), &doc)
