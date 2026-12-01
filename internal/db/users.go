@@ -1,11 +1,3 @@
-/*
-  * IstkharMusic - Telegram Music Bot (by TEAM-ISTKHAR)
- *  Copyright (c) 2025-2026 Ashok Shau
- *
- *  Licensed under GNU GPL v3
- *  See https://github.com/TEAM-ISTKHAR/IstkharMusic
- */
-
 package db
 
 import (
@@ -20,7 +12,7 @@ import (
 
 // Users represents a user document in the database.
 type Users struct {
-	ID int64 `bson:"_id"`
+	ID int64 `bson:"user_id"`
 }
 
 // AddUser adds a new user to the database if they do not already exist.
@@ -34,8 +26,8 @@ func (db *Database) AddUser(userID int64) error {
 	defer cancel()
 
 	_, err := db.userDB.UpdateOne(ctx,
-		bson.M{"_id": userID},
-		bson.M{"$setOnInsert": bson.M{}},
+		bson.M{"user_id": userID},
+		bson.M{"$setOnInsert": bson.M{"user_id": userID}},
 		options.UpdateOne().SetUpsert(true),
 	)
 	if err != nil {
@@ -51,7 +43,7 @@ func (db *Database) RemoveUser(userID int64) error {
 	ctx, cancel := db.ctx()
 	defer cancel()
 
-	_, err := db.userDB.DeleteOne(ctx, bson.M{"_id": userID})
+	_, err := db.userDB.DeleteOne(ctx, bson.M{"user_id": userID})
 	if err != nil {
 		return err
 	}
@@ -71,7 +63,7 @@ func (db *Database) IsUserExist(userID int64) (bool, error) {
 	defer cancel()
 
 	var user Users
-	err := db.userDB.FindOne(ctx, bson.M{"_id": userID}).Decode(&user)
+	err := db.userDB.FindOne(ctx, bson.M{"user_id": userID}).Decode(&user)
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return false, nil
 	} else if err != nil {
@@ -87,7 +79,7 @@ func (db *Database) GetAllUsers() ([]int64, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	cursor, err := db.userDB.Find(ctx, bson.M{})
+	cursor, err := db.userDB.Find(ctx, bson.M{"user_id": bson.M{"$gt": 0}})
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +91,10 @@ func (db *Database) GetAllUsers() ([]int64, error) {
 	for cursor.Next(ctx) {
 		var doc Users
 		if err := cursor.Decode(&doc); err != nil {
-			return nil, err
+			continue
+		}
+		if doc.ID == 0 {
+			continue
 		}
 		users = append(users, doc.ID)
 		db.userCache.Set(toKey(doc.ID), &doc)
