@@ -297,6 +297,7 @@ func cachedFile(path string) bool {
 	return err == nil && st.Size() >= riteshMinFileBytes
 }
 
+// fetchToFile streams rawURL into dest, following JSON download_url redirects if returned.
 func fetchToFile(rawURL, dest string, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
@@ -306,6 +307,7 @@ func fetchToFile(rawURL, dest string, timeout time.Duration) error {
 		return redact(err)
 	}
 	req.Header.Set("User-Agent", "IstkharMusic/1.0")
+	req.Header.Set("X-API-Key", config.ApiKey)
 
 	resp, err := riteshDlClient.Do(req)
 	if err != nil {
@@ -316,9 +318,37 @@ func fetchToFile(rawURL, dest string, timeout time.Duration) error {
 	if resp.StatusCode >= 400 {
 		return fmt.Errorf("download failed: HTTP %d", resp.StatusCode)
 	}
+
 	ct := strings.ToLower(resp.Header.Get("Content-Type"))
-	if strings.Contains(ct, "application/json") || strings.Contains(ct, "text/html") {
-		return errors.New("download returned a non-media response")
+	if strings.Contains(ct, "application/json") {
+		body, rerr := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+		if rerr != nil {
+			return redact(rerr)
+		}
+		var payload struct {
+			DownloadURL string `json:"download_url"`
+			URL         string `json:"url"`
+			Link        string `json:"link"`
+			StreamURL   string `json:"stream_url"`
+			Data        struct {
+				DownloadURL string `json:"download_url"`
+				URL         string `json:"url"`
+				Link        string `json:"link"`
+			} `json:"data"`
+		}
+		if jerr := json.Unmarshal(body, &payload); jerr == nil {
+			nextURL := firstNonEmpty(payload.DownloadURL, payload.URL, payload.Link, payload.StreamURL, payload.Data.DownloadURL, payload.Data.URL, payload.Data.Link)
+			if nextURL != "" && nextURL != rawURL {
+				if strings.HasPrefix(nextURL, "/") {
+					nextURL = riteshBase() + nextURL
+				}
+				return fetchToFile(nextURL, dest, timeout)
+			}
+		}
+		return errors.New("api returned JSON without a valid download url")
+	}
+	if strings.Contains(ct, "text/html") {
+		return errors.New("download returned an HTML page instead of media")
 	}
 
 	if err = os.MkdirAll(filepath.Dir(dest), defaultDownloadDirPerm); err != nil {
@@ -337,6 +367,15 @@ func fetchToFile(rawURL, dest string, timeout time.Duration) error {
 	return os.Rename(tmp, dest)
 }
 
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
 func riteshDownloadID(id string, video bool) (string, error) {
 	if !riteshReady() {
 		return "", errors.New("api is not configured")
@@ -344,26 +383,44 @@ func riteshDownloadID(id string, video bool) (string, error) {
 	if id == "" {
 		return "", errors.New("missing video id")
 	}
-	dtype, quality, ext, timeout := "audio", "320k", ".mp3", riteshAudioTimeout
+	dtype, ext, timeout := "audio", ".mp3", riteshAudioTimeout
 	if video {
-		dtype, quality, ext, timeout = "video", "720p", ".mp4", riteshVideoTimeout
+		dtype, ext, timeout = "video", ".mp4", riteshVideoTimeout
 	}
 	dest := filepath.Join(config.DownloadsDir, safeName(id)+ext)
 	if cachedFile(dest) {
 		return dest, nil
 	}
 
-	primary := fmt.Sprintf("%s/download?%s", riteshBase(), url.Values{
-		"query":   {id},
-		"dl_type": {dtype},
-		"quality": {quality},
-		"api_key": {config.ApiKey},
-	}.Encode())
-
-	if err := fetchToFile(primary, dest, timeout); err != nil {
-		return "", fmt.Errorf("api %s download: %w", dtype, err)
+	videoURL := ytURL(id)
+	candidates := []string{
+		fmt.Sprintf("%s/download?%s", riteshBase(), url.Values{
+			"url":     {videoURL},
+			"type":    {dtype},
+			"api_key": {config.ApiKey},
+		}.Encode()),
+		fmt.Sprintf("%s/download?%s", riteshBase(), url.Values{
+			"url":     {videoURL},
+			"dl_type": {dtype},
+			"api_key": {config.ApiKey},
+		}.Encode()),
+		fmt.Sprintf("%s/song?%s", riteshBase(), url.Values{
+			"url":     {videoURL},
+			"type":    {dtype},
+			"api_key": {config.ApiKey},
+		}.Encode()),
 	}
-	return dest, nil
+
+	var lastErr error
+	for _, endpoint := range candidates {
+		if err := fetchToFile(endpoint, dest, timeout); err == nil {
+			return dest, nil
+		} else {
+			lastErr = err
+		}
+	}
+
+	return "", fmt.Errorf("api %s download: %w", dtype, lastErr)
 }
 
 func riteshDownloadExtracted(link string, video bool) (string, error) {
