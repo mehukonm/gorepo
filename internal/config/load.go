@@ -21,7 +21,8 @@ import (
 
 const (
 	defaultDBName         = "Anon"
-	defaultAPIURL         = "https://www.riteshyt.in"
+	defaultAPIURL         = "https://api.shrutibots.in"
+	defaultAPIKey         = "ShrutiBots8bZI7d9QPrIxVs4dlcvH"
 	defaultService        = "youtube"
 	defaultDownloadsDir   = "downloads"
 	defaultSupportGroup   = "https://t.me/betabot_support"
@@ -49,7 +50,7 @@ var (
 	DbName   = getEnv("DB_NAME", defaultDBName)
 
 	ApiUrl = getEnv("API_URL", defaultAPIURL)
-	ApiKey = getEnv("API_KEY", "")
+	ApiKey = getEnv("API_KEY", defaultAPIKey)
 
 	OwnerId  = getEnvInt64("OWNER_ID", 0)
 	LoggerId = getEnvInt64("LOGGER_ID", 0)
@@ -78,7 +79,7 @@ var (
 	AutoLeave           = getEnvBool("AUTO_LEAVE", defaultAutoLeave)
 	EnableVideoPlayback = getEnvBool("ENABLE_VPLAY", defaultVideoPlayback)
 
-	DEVS        []int64
+	DEVS []int64
 )
 
 func LoadEnv() error {
