@@ -9,11 +9,11 @@
 package bot
 
 import (
-	"istkharmusic/internal/cache"
-	"istkharmusic/internal/utils"
-
 	"fmt"
 	"time"
+
+	"istkharmusic/internal/cache"
+	"istkharmusic/internal/utils"
 
 	td "github.com/AshokShau/gotdbot"
 )
@@ -39,7 +39,17 @@ func handleVoiceChatMessage(c *td.Client, update *td.UpdateNewMessage) error {
 		return nil
 	}
 
-	go storeChatToDB(chatID)
+	if !m.IsPrivate() && chatID < 0 {
+		go func(id int64) {
+			chat, err := c.GetChat(id)
+			if err != nil || chat == nil {
+				return
+			}
+			if sg, ok := chat.Type.(*td.ChatTypeSupergroup); ok && !sg.IsChannel {
+				storeChatToDB(id)
+			}
+		}(chatID)
+	}
 
 	if m.Content == nil {
 		return nil
