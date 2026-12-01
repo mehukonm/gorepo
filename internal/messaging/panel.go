@@ -63,7 +63,6 @@ func startLivePanelUpdater(c *td.Client, chatID, msgID int64, song *utils.Player
 					ReplyMarkup: markup,
 				})
 				if err != nil {
-					// Message deleted or paused/stopped
 					return
 				}
 
