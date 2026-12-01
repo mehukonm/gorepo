@@ -31,9 +31,9 @@ func randomStyles() [3]gotdbot.ButtonStyle {
 	return st
 }
 
-// ProgressBar renders "1:00 ───●───── -1:03".
+// ProgressBar renders a compact "01:51 ───────●─ -00:12" bar.
 func ProgressBar(played, total int32) string {
-	const slots = 9
+	const slots = 7
 	pos := 0
 	if total > 0 && played > 0 {
 		pos = int(int64(played) * slots / int64(total))
@@ -59,11 +59,10 @@ func ProgressBar(played, total int32) string {
 	return fmt.Sprintf("%s %s -%s", SecToMin(played), b.String(), SecToMin(rem))
 }
 
-// PanelButtons is the Kanha-style now-playing keyboard (random colours each render).
-// Layout: progress / ▷ II ⟳ ‣‣I ▢ / -15s 15s+ / autoplay / playlist + close.
+// PanelButtons renders the compact now-playing keyboard with all existing controls.
 func PanelButtons(mode string, played, total int32, autoplay bool) *gotdbot.ReplyMarkupInlineKeyboard {
 	st := randomStyles()
-	progress := cb(ProgressBar(played, total), "play_progress", gotdbot.ButtonStyleDefault{})
+	progress := cb(ProgressBar(played, total), "play_progress", gotdbot.ButtonStylePrimary{})
 
 	resume := cb("▷", "play_resume", st[0])
 	pause := cb("II", "play_pause", st[1])
@@ -102,20 +101,59 @@ func shorten(s string, n int) string {
 	return string(r[:n-1]) + "…"
 }
 
-// NowPlayingHTML builds the premium panel (rich message HTML).
-// status must already be small-caps text; extra is an optional plain note.
+func formatDurationWords(sec int32) string {
+	if sec <= 0 {
+		return "0s"
+	}
+	h := sec / 3600
+	m := (sec % 3600) / 60
+	s := sec % 60
+	if h > 0 {
+		return fmt.Sprintf("%dh %dm %ds", h, m, s)
+	}
+	if m > 0 {
+		return fmt.Sprintf("%dm %ds", m, s)
+	}
+	return fmt.Sprintf("%ds", s)
+}
+
+func formatRequester(user string) string {
+	u := strings.TrimSpace(user)
+	if u == "" || strings.EqualFold(u, AutoPlay) || strings.EqualFold(u, "autoplay") {
+		return "Autoplay"
+	}
+	// Preserve HTML mention link (<a href="tg://user?id=...">Name</a>) if already formatted
+	if strings.Contains(u, "<a ") && strings.Contains(u, "</a>") {
+		return u
+	}
+	return html.EscapeString(u)
+}
+
+// NowPlayingHTML builds the compact double-blockquote now-playing panel.
 func NowPlayingHTML(song *PlayerCache, status, extra string) string {
-	title := html.EscapeString(shorten(song.Name, 60))
+	title := html.EscapeString(shorten(song.Name, 36))
 	if song.URL != "" {
 		title = fmt.Sprintf("<a href='%s'>%s</a>", html.EscapeString(song.URL), title)
 	}
+
+	streamType := "🎵 " + SC("audio")
+	if song.IsVideo {
+		streamType = "🎬 " + SC("video")
+	}
+
+	header := status
+	if strings.TrimSpace(header) == "" {
+		header = SC("playback activated. | enjoy the music |")
+	}
+
 	var b strings.Builder
 	fmt.Fprintf(&b, `<img src="%s"/>`, config.ImgOr(config.PlayImg, ""))
-	b.WriteString("<blockquote>")
-	fmt.Fprintf(&b, "<b>➜ %s</b><br>", status)
-	fmt.Fprintf(&b, "▶️ <b>%s</b> : %s<br>", SC("track"), title)
-	fmt.Fprintf(&b, "⏱ <b>%s</b> : %s<br>", SC("duration"), SecToMin(song.Duration))
-	fmt.Fprintf(&b, "👤 <b>%s</b> : %s", SC("requester"), html.EscapeString(song.User))
+	fmt.Fprintf(&b, "<blockquote><b>%s</b></blockquote>", header)
+	b.WriteString("<blockquote expandable>")
+	fmt.Fprintf(&b, "▫️ <b>%s</b> : %s<br>", SC("melody"), title)
+	fmt.Fprintf(&b, "▫️ <b>%s</b> : %s<br>", SC("length"), formatDurationWords(song.Duration))
+	fmt.Fprintf(&b, "▫️ <b>%s</b> : %s<br>", SC("stream type"), streamType)
+	fmt.Fprintf(&b, "▫️ <b>%s</b> : %s", SC("requested by"), formatRequester(song.User))
 	if extra != "" {
 		fmt.Fprintf(&b, "<br>✨ %s", html.EscapeString(extra))
 	}
