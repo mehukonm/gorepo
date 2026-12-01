@@ -9,6 +9,7 @@
 package downloader
 
 import (
+	"context"
 	"crypto/md5"
 	"encoding/hex"
 	"encoding/json"
@@ -26,19 +27,13 @@ import (
 
 	"istkharmusic/internal/config"
 	"istkharmusic/internal/utils"
-
-	"context"
 )
-
-// Ritesh Music API client (https://www.riteshyt.in/docs).
-// The API key is always sent as the `api_key` query parameter.
 
 const (
 	riteshAudioTimeout = 300 * time.Second
 	riteshVideoTimeout = 600 * time.Second
 	riteshMinFileBytes = 10_000
-	// PlatformRitesh marks tracks resolved through /api/platform/extract.
-	PlatformRitesh = "riteshapi"
+	PlatformRitesh     = "riteshapi"
 )
 
 var riteshDlClient = &http.Client{
@@ -100,9 +95,14 @@ func riteshReady() bool {
 	return strings.TrimSpace(config.ApiUrl) != "" && strings.TrimSpace(config.ApiKey) != ""
 }
 
-func riteshBase() string { return strings.TrimRight(config.ApiUrl, "/") }
+func riteshBase() string {
+	base := strings.TrimRight(strings.TrimSpace(config.ApiUrl), "/")
+	if base == "" {
+		return "https://api.shrutibots.in"
+	}
+	return base
+}
 
-// redact removes the API key from error text so it never reaches logs or chats.
 func redact(err error) error {
 	if err == nil || config.ApiKey == "" {
 		return err
@@ -114,12 +114,12 @@ func redact(err error) error {
 
 func riteshGet(path string, q url.Values, out any) error {
 	if !riteshReady() {
-		return errors.New("ritesh api is not configured (API_URL / API_KEY)")
+		return errors.New("api is not configured (API_URL / API_KEY)")
 	}
 	q.Set("api_key", config.ApiKey)
 	resp, err := sendRequest(http.MethodGet, riteshBase()+path+"?"+q.Encode(), nil, nil)
 	if err != nil {
-		return redact(fmt.Errorf("ritesh %s: %w", path, err))
+		return redact(fmt.Errorf("api %s: %w", path, err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -128,10 +128,10 @@ func riteshGet(path string, q url.Values, out any) error {
 		return redact(err)
 	}
 	if err = json.Unmarshal(body, out); err != nil && resp.StatusCode == http.StatusOK {
-		return fmt.Errorf("ritesh %s: bad response: %w", path, err)
+		return fmt.Errorf("api %s: bad response: %w", path, err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("ritesh %s: HTTP %d", path, resp.StatusCode)
+		return fmt.Errorf("api %s: HTTP %d", path, resp.StatusCode)
 	}
 	return nil
 }
@@ -151,7 +151,6 @@ func parseClock(s string) int32 {
 
 func ytURL(id string) string { return "https://www.youtube.com/watch?v=" + id }
 
-// riteshSearch → GET /search?q=&limit=
 func riteshSearch(query string, limit int) ([]utils.GetUrlTrack, error) {
 	var resp struct {
 		Result []struct {
@@ -186,12 +185,10 @@ func riteshSearch(query string, limit int) ([]utils.GetUrlTrack, error) {
 		})
 	}
 	if len(out) == 0 {
-		return nil, errors.New("ritesh search returned no tracks")
+		return nil, errors.New("api search returned no tracks")
 	}
 	return out, nil
 }
-
-// riteshDetails → GET /details?link= (YouTube link/id or Spotify track).
 func riteshDetails(link string) (*utils.GetUrlTrack, error) {
 	var r struct {
 		Title       string `json:"title"`
@@ -205,7 +202,7 @@ func riteshDetails(link string) (*utils.GetUrlTrack, error) {
 		return nil, err
 	}
 	if r.Title == "" || r.VidID == "" {
-		return nil, errors.New("ritesh details returned no data")
+		return nil, errors.New("api details returned no data")
 	}
 	dur := r.DurationSec
 	if dur <= 0 {
@@ -218,7 +215,6 @@ func riteshDetails(link string) (*utils.GetUrlTrack, error) {
 	return &utils.GetUrlTrack{Title: r.Title, Id: r.VidID, Url: u, Thumbnail: r.Thumbnail, Duration: dur, Platform: utils.YouTube}, nil
 }
 
-// riteshPlaylist → GET /playlist?link=&limit= (YouTube / Spotify playlists).
 func riteshPlaylist(link string, limit int) ([]utils.GetUrlTrack, error) {
 	var resp struct {
 		Videos []struct {
@@ -244,7 +240,7 @@ func riteshPlaylist(link string, limit int) ([]utils.GetUrlTrack, error) {
 		out = append(out, utils.GetUrlTrack{Title: v.Title, Id: v.VidID, Url: ytURL(v.VidID), Thumbnail: v.Thumbnail, Duration: dur, Platform: utils.YouTube})
 	}
 	if len(out) == 0 {
-		return nil, errors.New("ritesh playlist returned no tracks")
+		return nil, errors.New("api playlist returned no tracks")
 	}
 	return out, nil
 }
@@ -261,13 +257,12 @@ type riteshExtract struct {
 	Error       string `json:"error"`
 }
 
-// riteshExtractMedia → GET /api/platform/extract?url= (90+ sites).
 func riteshExtractMedia(link string) (*riteshExtract, error) {
 	var r riteshExtract
 	err := riteshGet("/api/platform/extract", url.Values{"url": {strings.TrimSpace(link)}}, &r)
 	if err != nil && !r.Success {
 		if r.Error != "" {
-			return nil, fmt.Errorf("ritesh extract failed: %s", r.Error)
+			return nil, fmt.Errorf("api extract failed: %s", r.Error)
 		}
 		return nil, err
 	}
@@ -276,7 +271,7 @@ func riteshExtractMedia(link string) (*riteshExtract, error) {
 		if msg == "" {
 			msg = "no download url"
 		}
-		return nil, fmt.Errorf("ritesh extract failed: %s", msg)
+		return nil, fmt.Errorf("api extract failed: %s", msg)
 	}
 	if r.ID == "" {
 		h := md5.Sum([]byte(link))
@@ -302,7 +297,6 @@ func cachedFile(path string) bool {
 	return err == nil && st.Size() >= riteshMinFileBytes
 }
 
-// fetchToFile streams rawURL into dest and validates it is real media.
 func fetchToFile(rawURL, dest string, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
@@ -343,10 +337,9 @@ func fetchToFile(rawURL, dest string, timeout time.Duration) error {
 	return os.Rename(tmp, dest)
 }
 
-// riteshDownloadID downloads a YouTube video id via /download (+ musicbot fallback for audio).
 func riteshDownloadID(id string, video bool) (string, error) {
 	if !riteshReady() {
-		return "", errors.New("ritesh api is not configured")
+		return "", errors.New("api is not configured")
 	}
 	if id == "" {
 		return "", errors.New("missing video id")
@@ -361,24 +354,18 @@ func riteshDownloadID(id string, video bool) (string, error) {
 	}
 
 	primary := fmt.Sprintf("%s/download?%s", riteshBase(), url.Values{
-		"query": {id}, "dl_type": {dtype}, "quality": {quality}, "api_key": {config.ApiKey},
+		"query":   {id},
+		"dl_type": {dtype},
+		"quality": {quality},
+		"api_key": {config.ApiKey},
 	}.Encode())
-	err := fetchToFile(primary, dest, timeout)
-	if err == nil {
-		return dest, nil
-	}
-	if video {
-		return "", fmt.Errorf("ritesh video download: %w", err)
-	}
 
-	fallback := fmt.Sprintf("%s/api/musicbot/play/%s?%s", riteshBase(), url.PathEscape(id), url.Values{"api_key": {config.ApiKey}}.Encode())
-	if err2 := fetchToFile(fallback, dest, timeout); err2 != nil {
-		return "", fmt.Errorf("ritesh audio download failed: %w / %v", err, redact(err2))
+	if err := fetchToFile(primary, dest, timeout); err != nil {
+		return "", fmt.Errorf("api %s download: %w", dtype, err)
 	}
 	return dest, nil
 }
 
-// riteshDownloadExtracted downloads media from any supported platform URL.
 func riteshDownloadExtracted(link string, video bool) (string, error) {
 	ex, err := riteshExtractMedia(link)
 	if err != nil {
