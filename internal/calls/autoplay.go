@@ -1,17 +1,42 @@
 package calls
 
 import (
+	"context"
 	"istkharmusic/internal/cache"
 	"istkharmusic/internal/config"
 	"istkharmusic/internal/downloader"
 	"istkharmusic/internal/utils"
-	"context"
 	"math/rand"
 	"slices"
+	"strings"
 	"time"
 
 	td "github.com/AshokShau/gotdbot"
 )
+
+var badAutoplayKeywords = []string{
+	"jukebox", "mashup", "nonstop", "non-stop", "non stop", "medley",
+	"slowed", "reverb", "lofi", "lo-fi", "8d audio", "bass boosted",
+	"status", "whatsapp status", "ringtone", "shorts", "#shorts",
+	"reaction", "review", "interview", "podcast", "trailer", "teaser",
+	"making of", "behind the scenes", "episode", "full movie", "full album",
+	"karaoke", "instrumental only", "sped up", "nightcore", "chipmunk",
+}
+
+func isQualityTrack(track utils.GetUrlTrack) bool {
+	// Skip shorts/ringtones (< 60s) and long compilations/jukeboxes (> 10 mins)
+	if track.Duration > 0 && (track.Duration < 60 || track.Duration > 600) {
+		return false
+	}
+
+	titleLower := strings.ToLower(track.Title)
+	for _, kw := range badAutoplayKeywords {
+		if strings.Contains(titleLower, kw) {
+			return false
+		}
+	}
+	return true
+}
 
 func (c *TelegramCalls) handleAutoplay(bot *td.Client, chatID int64, lastTrack string, quiet bool) error {
 	history := cache.ChatCache.GetAutoplayHistory(chatID)
@@ -22,7 +47,7 @@ func (c *TelegramCalls) handleAutoplay(bot *td.Client, chatID int64, lastTrack s
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	tracks, err := downloader.GetRecommendations(ctx, lastTrack, int(config.AutoPlayLimit))
+	tracks, err := downloader.GetRecommendations(ctx, lastTrack, int(config.AutoPlayLimit)+10)
 	if err != nil {
 		_, _ = bot.SendMessage(chatID, "Unable to load recommended tracks. Try /play to add another song.", nil)
 		return c.handleNoSong(bot, chatID, true)
@@ -31,25 +56,35 @@ func (c *TelegramCalls) handleAutoplay(bot *td.Client, chatID int64, lastTrack s
 		return c.handleNoSong(bot, chatID, quiet)
 	}
 
-	var candidates []utils.GetUrlTrack
+	var qualityCandidates []utils.GetUrlTrack
+	var fallbackCandidates []utils.GetUrlTrack
+
 	for _, track := range tracks {
-		if track.Id == lastTrack || track.Url == lastTrack || slices.Contains(history, track.Id) || slices.Contains(history, track.Url) ||
+		if track.Id == "" || track.Title == "" ||
+			track.Id == lastTrack || track.Url == lastTrack ||
+			slices.Contains(history, track.Id) || slices.Contains(history, track.Url) ||
 			(config.SongDurationLimit > 0 && track.Duration > config.SongDurationLimit) {
 			continue
 		}
 
-		candidates = append(candidates, track)
+		fallbackCandidates = append(fallbackCandidates, track)
+		if isQualityTrack(track) {
+			qualityCandidates = append(qualityCandidates, track)
+		}
 	}
 
+	candidates := qualityCandidates
+	if len(candidates) == 0 {
+		candidates = fallbackCandidates
+	}
 	if len(candidates) == 0 {
 		return c.handleNoSong(bot, chatID, quiet)
 	}
 
-	rand.Shuffle(len(candidates), func(i, j int) {
-		candidates[i], candidates[j] = candidates[j], candidates[i]
-	})
+	// Pick randomly only from the top 4 most relevant tracks instead of shuffling the whole list
+	topN := min(4, len(candidates))
+	nextTrack := candidates[rand.Intn(topN)]
 
-	nextTrack := candidates[0]
 	trackKey := nextTrack.Url
 	if trackKey == "" {
 		trackKey = nextTrack.Id
