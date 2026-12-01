@@ -2,6 +2,7 @@ package db
 
 import (
 	"errors"
+
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
@@ -39,27 +40,4 @@ func (db *Database) GetCleanSettings(chatID int64) (CleanSettings, error) {
 }
 
 // Each setter updates only its field, so concurrent independent changes don't overwrite one another.
-func (db *Database) setCleanField(chatID int64, field string, value any) error {
-	if chatID >= 0 {
-		return errors.New("clean settings are available only in groups")
-	}
-	ctx, cancel := db.ctx()
-	defer cancel()
-	_, err := db.chatDB.UpdateOne(ctx, bson.M{"_id": chatID}, bson.M{"$set": bson.M{field: value}}, options.UpdateOne().SetUpsert(true))
-	if err == nil {
-		db.chatCache.Delete(toKey(chatID))
-	}
-	return err
-}
-func (db *Database) SetAutoDelete(chatID int64, enabled bool) error {
-	return db.setCleanField(chatID, "auto_delete", enabled)
-}
-func (db *Database) SetAutoDeleteMinutes(chatID int64, minutes int) error {
-	if err := ValidateAutoDeleteMinutes(minutes); err != nil {
-		return err
-	}
-	return db.setCleanField(chatID, "auto_delete_minutes", minutes)
-}
-func (db *Database) SetSilentMode(chatID int64, enabled bool) error {
-	return db.setCleanField(chatID, "silent_mode", enabled)
-}
+func (db *Database) setCleanField(chatID int64, field string, value any) error
